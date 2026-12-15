@@ -6,14 +6,14 @@
 # X0 : mêmes caractéristiques pour les J autres états (donor pool)
 #
 # Caractéristiques (moyennes sur les années indiquées, valeurs manquantes ignorées) :
-#   cigsale en 1975, 1980 et 1988 ; moyenne 1980-1988 de beer, lnincome, retprice, age15to24
+#   cigsale en 1975, 1980 et 1988 ; moyenne 1984-1988 de beer ; moyenne 1980-1988 de lnincome, retprice, age15to24
 #   => k = 3 + 4 = 7 lignes
 #
 # Choix de V (trois cas calculés et affichés) :
 #   Choix 1 : V diagonale à éléments positifs, en deux cas :
 #     1a) V = diag(V1), V1 = (1, ..., 1) (éléments diagonaux en entrée), sans optimisation
-#     1b) V = diag(v), v optimisé par Nelder-Mead à partir de V1 pour minimiser le MSPE
-#         de cigsale sur la période pré-intervention 1970-1988
+#     1b) V = diag(v), v optimisé par Nelder-Mead (multi-départ : V1 puis N_STARTS points
+#         aléatoires log-uniformes) pour minimiser le MSPE de cigsale sur 1970-1988, meilleur retenu
 #   Choix 2 : V = covariance échantillonnale des X_i de tous les J = 39 états (Californie incluse) :
 #      sum_i (X_i - Xbar)(X_i - Xbar)' / (J - 1), Xbar moyenne sur les 39 états
 
@@ -30,8 +30,9 @@ df = pd.read_csv(URL, dtype={"state": "string"})
 tables = {var: df.pivot(index="year", columns="state_id", values=var) for var in df.columns[3:]}
 
 rows = {f"cigsale {year}": tables["cigsale"].loc[year] for year in [1975, 1980, 1988]}
-for var in ["beer", "lnincome", "retprice", "age15to24"]:
+for var in ["lnincome", "retprice", "age15to24"]:
     rows[f"{var} 1980-1988"] = tables[var].loc[1980:1988].mean()
+rows["beer 1984-1988"] = tables["beer"].loc[1984:1988].mean()
 
 X = pd.DataFrame(rows).T  # k x (nombre d'états)
 k = X.shape[0]
@@ -99,14 +100,23 @@ def mspe_of_diagonal(v):
     return mspe(solve_w(np.diag(v)))
 
 
-# Choix 1b : V diagonale optimisée par Nelder-Mead à partir de V1
-nm = minimize(
-    mspe_of_diagonal,
-    x0=V1,
-    method="Nelder-Mead",
-    bounds=[(1e-6, None)] * k,
-    options={"maxiter": 1000, "maxfev": 5000, "xatol": 1e-6, "fatol": 1e-9},
-)
+# Choix 1b : V diagonale optimisée par Nelder-Mead, multi-départ (V1 puis points aléatoires)
+N_STARTS = 10
+rng = np.random.default_rng(0)
+starts = [V1] + [np.exp(rng.uniform(np.log(0.01), np.log(100), k)) for _ in range(N_STARTS)]
+best = None
+for i, x0 in enumerate(starts):
+    res = minimize(
+        mspe_of_diagonal,
+        x0=x0,
+        method="Nelder-Mead",
+        bounds=[(1e-6, None)] * k,
+        options={"maxiter": 1000, "maxfev": 5000, "xatol": 1e-6, "fatol": 1e-9},
+    )
+    print(f"Départ {i} : RMSPE = {np.sqrt(res.fun):.4f}")
+    if best is None or res.fun < best.fun:
+        best = res
+nm = best
 V_diag = np.diag(nm.x)
 print(f"\nNelder-Mead : success = {nm.success} ({nm.message}), nit = {nm.nit}")
 print("Diagonale de V optimisée :", np.round(nm.x, 6))
